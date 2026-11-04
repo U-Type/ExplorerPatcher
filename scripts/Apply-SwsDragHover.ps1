@@ -49,6 +49,10 @@ $new = @'
     BOOL bDragOriginValid;
     POINT ptDragOrigin;
     BOOL bDragNavigationExplicit;
+    // Keyboard/wheel selection is temporary: the next deliberate 2px cursor
+    // movement restores pointer selection without restarting Alt+Tab.
+    BOOL bDragNavigationOriginValid;
+    POINT ptDragNavigationOrigin;
     HWND hDragPreviewWnd;
     INT iDragHoverIndex;
     HHOOK hDragWheelHook;
@@ -92,6 +96,7 @@ static void _sws_WindowSwitcher_EndDragHover(sws_WindowSwitcher* sws)
     sws->bDragCursorArmed = FALSE;
     sws->bDragOriginValid = FALSE;
     sws->bDragNavigationExplicit = FALSE;
+    sws->bDragNavigationOriginValid = FALSE;
     sws->hDragPreviewWnd = NULL;
     sws->iDragHoverIndex = -1;
 }
@@ -138,6 +143,32 @@ static BOOL _sws_WindowSwitcher_ArmDragCursor(sws_WindowSwitcher* sws, POINT cur
         return FALSE;
     sws->bDragCursorArmed = TRUE;
     return TRUE;
+}
+
+// A wheel, Tab or arrow press selects a thumbnail without letting a
+// stationary pointer immediately overwrite that choice. Moving >=2 pixels
+// AFTER that navigation event re-enables the normal drag-hover highlight.
+static void _sws_WindowSwitcher_ResumeHoverOnMovement(sws_WindowSwitcher* sws, POINT cursor)
+{
+    if (!sws || !sws->bDragHoverMode || !sws->bDragNavigationExplicit)
+        return;
+    if (!sws->bDragNavigationOriginValid)
+    {
+        sws->ptDragNavigationOrigin = cursor;
+        sws->bDragNavigationOriginValid = TRUE;
+        return;
+    }
+    LONGLONG dx = (LONGLONG)cursor.x - sws->ptDragNavigationOrigin.x;
+    LONGLONG dy = (LONGLONG)cursor.y - sws->ptDragNavigationOrigin.y;
+    if (dx * dx + dy * dy >= 4)
+    {
+        sws->bDragNavigationExplicit = FALSE;
+        sws->bDragNavigationOriginValid = FALSE;
+        // Previous hover HWND is no longer authoritative after keyboard
+        // navigation. The next poll recomputes the actual cursor selection.
+        sws->hDragPreviewWnd = NULL;
+        sws->iDragHoverIndex = -1;
+    }
 }
 
 static INT _sws_WindowSwitcher_ResolveDragHoverIndex(sws_WindowSwitcher* sws)
@@ -223,6 +254,20 @@ static void _sws_WindowSwitcher_CompleteDragHover(sws_WindowSwitcher* sws)
     _sws_WindowSwitcher_SwitchToSelectedItemAndDismiss(sws);
 }
 
+// Use a common release decision for WM_KEYUP and timer fallback. The
+// pointer may have moved since the last 25ms poll, so check again here.
+static void _sws_WindowSwitcher_CommitDragSelection(sws_WindowSwitcher* sws)
+{
+    if (!sws) return;
+    POINT cursor;
+    if (sws->bDragNavigationExplicit && GetCursorPos(&cursor))
+        _sws_WindowSwitcher_ResumeHoverOnMovement(sws, cursor);
+    if (sws->bDragNavigationExplicit)
+        _sws_WindowSwitcher_SwitchToSelectedItemAndDismiss(sws);
+    else
+        _sws_WindowSwitcher_CompleteDragHover(sws);
+}
+
 static void _sws_WindowSwitcher_PollDragHover(sws_WindowSwitcher* sws)
 {
     if (!sws || !sws->bDragHoverMode || !IsWindowVisible(sws->hWnd)) return;
@@ -231,18 +276,17 @@ static void _sws_WindowSwitcher_PollDragHover(sws_WindowSwitcher* sws)
     // cursor state rather than relying on WM_MOUSEMOVE/WM_KEYUP.
     if (!(GetAsyncKeyState(VK_MENU) & 0x8000) && !sws->bWasControl)
     {
-        if (!sws->bDragNavigationExplicit)
-            _sws_WindowSwitcher_CompleteDragHover(sws); // commit cursor-selected window
-        else
-            _sws_WindowSwitcher_SwitchToSelectedItemAndDismiss(sws);
+        _sws_WindowSwitcher_CommitDragSelection(sws);
         return;
     }
     // During an OLE drag WM_MOUSEMOVE may not reach SWS. Cursor polling
     // exclusively controls visual selection and never activates real windows.
-    if (sws->bDragNavigationExplicit || !(GetAsyncKeyState(VK_LBUTTON) & 0x8000))
-        return;
     POINT cursor;
-    if (!GetCursorPos(&cursor) || !_sws_WindowSwitcher_ArmDragCursor(sws, cursor))
+    if (!GetCursorPos(&cursor))
+        return;
+    _sws_WindowSwitcher_ResumeHoverOnMovement(sws, cursor);
+    if (sws->bDragNavigationExplicit || !(GetAsyncKeyState(VK_LBUTTON) & 0x8000) ||
+        !_sws_WindowSwitcher_ArmDragCursor(sws, cursor))
         return;
 
     sws_WindowSwitcherLayoutWindow* list = sws->layout.pWindowList.pList;
@@ -315,6 +359,7 @@ static void WINAPI _sws_WindowSwitcher_Show(sws_WindowSwitcher* _this)
         _this->bDragCursorArmed = FALSE;
         _this->bDragOriginValid = FALSE;
         _this->bDragNavigationExplicit = FALSE;
+        _this->bDragNavigationOriginValid = FALSE;
         _this->hDragPreviewWnd = NULL;
         _this->iDragHoverIndex = -1;
     }
@@ -348,8 +393,8 @@ $new = @'
     {
         if (!_this->bWasControl && !(GetAsyncKeyState(VK_MENU) & 0x8000))
         {
-            if (_this->bDragHoverMode && !_this->bDragNavigationExplicit)
-                _sws_WindowSwitcher_CompleteDragHover(_this);
+            if (_this->bDragHoverMode)
+                _sws_WindowSwitcher_CommitDragSelection(_this);
             else
                 _sws_WindowSwitcher_SwitchToSelectedItemAndDismiss(_this);
             KillTimer(hWnd, SWS_WINDOWSWITCHER_TIMER_ASYNCKEYCHECK);
@@ -423,8 +468,8 @@ $old = @'
     else if (uMsg == WM_HOTKEY || uMsg == WM_KEYDOWN
 '@
 $new = @'
-        if (_this->bDragHoverMode && !_this->bDragNavigationExplicit)
-            _sws_WindowSwitcher_CompleteDragHover(_this);
+        if (_this->bDragHoverMode)
+            _sws_WindowSwitcher_CommitDragSelection(_this);
         else
             _sws_WindowSwitcher_SwitchToSelectedItemAndDismiss(_this);
         return 0;
@@ -443,9 +488,16 @@ $new = @'
             {
                 if (_this->bDragHoverMode &&
                     (uMsg == WM_MOUSEWHEEL ||
-                     ((uMsg == WM_KEYDOWN || uMsg == WM_SYSKEYDOWN) && wParam == VK_TAB) ||
+                     ((uMsg == WM_KEYDOWN || uMsg == WM_SYSKEYDOWN) &&
+                      (wParam == VK_TAB || wParam == VK_LEFT ||
+                       wParam == VK_RIGHT || wParam == VK_UP || wParam == VK_DOWN)) ||
                      (uMsg == WM_HOTKEY && (LOWORD(lParam) & MOD_ALT))))
+                {
+                    // A new wheel/keyboard selection wins until the mouse
+                    // is deliberately moved at least 2px from this position.
                     _this->bDragNavigationExplicit = TRUE;
+                    _this->bDragNavigationOriginValid = GetCursorPos(&_this->ptDragNavigationOrigin);
+                }
                 int direction = SWS_WINDOWSWITCHERLAYOUT_COMPUTE_DIRECTION_INITIAL;
 '@
 Replace-Single 'SimpleWindowSwitcher/sws_WindowSwitcher.c' $old $new
