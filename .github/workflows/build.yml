@@ -63,6 +63,7 @@ jobs:
         run: |
           echo "sha_short=${GITHUB_SHA::7}" >> $GITHUB_OUTPUT
           echo "branch_safe=${GITHUB_REF_NAME//\//-}" >> $GITHUB_OUTPUT
+          echo "sws_version=$(tr -d '\\r\\n' < SWS_PROJECT_VERSION.txt)" >> $GITHUB_OUTPUT
 
       - name: Enable SimpleWindowSwitcher support for newer Windows SDKs
         shell: cmd
@@ -166,6 +167,19 @@ jobs:
           rm -f build/Release/x64/ep_setup_files.zip.bin
           rm -rf build/Release/ARM64/ep_setup_files
           rm -f build/Release/ARM64/ep_setup_files.zip.bin
+
+      - name: Package versioned SWS project ZIP
+        if: env.BUILD_CONFIGURATION == 'Release'
+        shell: pwsh
+        run: ./scripts/Package-SwsRelease.ps1 -Configuration Release
+
+      - name: Upload versioned SWS project ZIP
+        if: github.event_name != 'pull_request' && env.BUILD_CONFIGURATION == 'Release'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: SWS-v${{ steps.vars.outputs.sws_version }}-run${{ github.run_number }}-a${{ github.run_attempt }}-${{ steps.vars.outputs.sha_short }}
+          path: build/Packages/ExplorerPatcher-SWS-v*.zip
+          if-no-files-found: error
 
       - name: Upload artifacts
         if: github.event_name != 'pull_request'

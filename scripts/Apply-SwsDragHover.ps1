@@ -235,18 +235,11 @@ static void _sws_WindowSwitcher_CompleteDragHover(sws_WindowSwitcher* sws)
     }
     if (index >= 0)
     {
+        // Do not queue an asynchronous SW_RESTORE here. When the chosen
+        // window was maximized, that delayed request may run AFTER the
+        // normal switch and change it back to its smaller restored size.
+        // The established SWS switch routine handles activation on its own.
         sws->layout.iIndex = index;
-        HWND target = list[index].hWnd;
-        // Retain the working Win+D restore logic, but commit selection with
-        // the SAME routine as a Tab/wheel selection, not SWP_NOACTIVATE.
-        if (IsWindow(target) && IsIconic(target))
-            ShowWindowAsync(target, SW_RESTORE);
-        if (IsWindow(target))
-        {
-            HWND popup = sws_WindowHelpers_GetLastActivePopup(target);
-            if (IsWindow(popup) && IsIconic(popup))
-                ShowWindowAsync(popup, SW_RESTORE);
-        }
     }
 
     // This path uses SwitchToThisWindow(..., TRUE) and then dismisses SWS.
