@@ -544,6 +544,180 @@ $new = @'
 '@
 Replace-Single 'SimpleWindowSwitcher/sws_WindowSwitcher.c' $old $new
 
+# Simple Window Switcher Show Desktop selection patch 17
+$old = @'
+    HWND hWndLast;
+'@
+$new = @'
+    HWND hWndLast;
+    // Actual last foreground application (never the desktop or switcher).
+    // Persist across Show Desktop so Alt+Tab never alternates MRU items.
+    HWND hLastRealForeground;
+'@
+Replace-Single 'SimpleWindowSwitcher/sws_WindowSwitcher.h' $old $new
+
+# Simple Window Switcher Show Desktop selection patch 18
+$old = @'
+void _sws_WindowSwitcher_SwitchToSelectedItemAndDismiss(sws_WindowSwitcher* _this)
+'@
+$new = @'
+// Resolve only real Alt+Tab application windows; never cache Progman,
+ // WorkerW, taskbar, tool windows or the switcher itself.
+static HWND _sws_WindowSwitcher_GetRealForegroundCandidate(HWND hwnd)
+{
+    if (!IsWindow(hwnd))
+        return NULL;
+    HWND root = GetAncestor(hwnd, GA_ROOTOWNER);
+    if (IsWindow(root) && sws_WindowHelpers_IsAltTabWindow(root))
+        return root;
+    if (sws_WindowHelpers_IsAltTabWindow(hwnd))
+        return hwnd;
+    return NULL;
+}
+
+// The upstream g_bIsDesktopRaised flag is not actively maintained in the
+// pinned SWS source. Detect desktop foreground directly for Win+D instead.
+static BOOL _sws_WindowSwitcher_IsDesktopForeground(HWND foreground, HWND previousApp)
+{
+    if (!IsWindow(foreground))
+        return IsWindow(previousApp) && IsIconic(previousApp);
+
+    if (foreground == GetShellWindow())
+        return TRUE;
+    WCHAR className[64] = { 0 };
+    if (!GetClassNameW(foreground, className, ARRAYSIZE(className)))
+        return FALSE;
+
+    if (lstrcmpW(className, L"Progman") == 0 ||
+        lstrcmpW(className, L"WorkerW") == 0)
+        return TRUE;
+    // On some Windows 11 builds the taskbar becomes foreground during Win+D.
+    // Require a minimized previous app to avoid changing ordinary Alt+Tab.
+    return lstrcmpW(className, L"Shell_TrayWnd") == 0 &&
+           IsWindow(previousApp) && IsIconic(previousApp);
+}
+
+void _sws_WindowSwitcher_SwitchToSelectedItemAndDismiss(sws_WindowSwitcher* _this)
+'@
+Replace-Single 'SimpleWindowSwitcher/sws_WindowSwitcher.c' $old $new
+
+# Simple Window Switcher Show Desktop selection patch 19
+$old = @'
+            HWND hLastActivePopup = sws_WindowHelpers_GetLastActivePopup(pWindowList[_this->layout.iIndex].hWnd);
+            SwitchToThisWindow(IsWindowVisible(hLastActivePopup) ? hLastActivePopup : pWindowList[_this->layout.iIndex].hWnd, TRUE);
+'@
+$new = @'
+            HWND hLastActivePopup = sws_WindowHelpers_GetLastActivePopup(pWindowList[_this->layout.iIndex].hWnd);
+            // Save the committed app synchronously. A Win+D immediately after
+            // this switch must still return to THIS app, not the previous one.
+            _this->hLastRealForeground = pWindowList[_this->layout.iIndex].hWnd;
+            SwitchToThisWindow(IsWindowVisible(hLastActivePopup) ? hLastActivePopup : pWindowList[_this->layout.iIndex].hWnd, TRUE);
+'@
+Replace-Single 'SimpleWindowSwitcher/sws_WindowSwitcher.c' $old $new
+
+# Simple Window Switcher Show Desktop selection patch 20
+$old = @'
+static void WINAPI _sws_WindowSwitcher_Calculate(sws_WindowSwitcher* _this, HWND* pOldHWNDs, DWORD cntOldHWNDs, DWORD dwOldIndex)
+{
+    HWND hWndInitial =
+'@
+$new = @'
+static void WINAPI _sws_WindowSwitcher_Calculate(sws_WindowSwitcher* _this, HWND* pOldHWNDs, DWORD cntOldHWNDs, DWORD dwOldIndex)
+{
+    // Snapshot before the overlay becomes foreground. A normal Alt+Tab keeps
+    // the original selection behavior. Alt+Tab FROM Win+D instead selects
+    // the most recently focused real app, bypassing alternating MRU indices.
+    BOOL desktopAtOpen = FALSE;
+    if (!IsWindowVisible(_this->hWnd) &&
+        _this->mode == SWS_WINDOWSWITCHER_LAYOUTMODE_FULL)
+    {
+        HWND foreground = GetForegroundWindow();
+        desktopAtOpen = _sws_WindowSwitcher_IsDesktopForeground(
+            foreground, _this->hLastRealForeground);
+        if (!desktopAtOpen)
+        {
+            HWND actualApp = _sws_WindowSwitcher_GetRealForegroundCandidate(foreground);
+            if (actualApp)
+                _this->hLastRealForeground = actualApp;
+        }
+    }
+    HWND desktopReturnTarget = desktopAtOpen && IsWindow(_this->hLastRealForeground)
+        ? _this->hLastRealForeground : NULL;
+
+    HWND hWndInitial =
+'@
+Replace-Single 'SimpleWindowSwitcher/sws_WindowSwitcher.c' $old $new
+
+# Simple Window Switcher Show Desktop selection patch 21
+$old = @'
+        if (_this->layout.iIndex < 0)
+        {
+            _this->layout.iIndex = 0;
+        }
+
+        _this->cwIndex = -1;
+'@
+$new = @'
+        if (_this->layout.iIndex < 0)
+        {
+            _this->layout.iIndex = 0;
+        }
+
+        // Only on first opening from Show Desktop: select the saved app by
+        // HWND, not by its volatile position in the MRU thumbnail list.
+        // A window in a per-application group may be represented by its
+        // root owner or last active popup, so accept either match.
+        if (desktopReturnTarget && pWindowList)
+        {
+            HWND root = GetAncestor(desktopReturnTarget, GA_ROOTOWNER);
+            for (unsigned int i = 0; i < _this->layout.pWindowList.cbSize; ++i)
+            {
+                HWND item = pWindowList[i].hWnd;
+                if (item == _this->layout.hWndWallpaper)
+                    continue;
+                if (item == desktopReturnTarget ||
+                    item == root ||
+                    sws_WindowHelpers_GetLastActivePopup(item) == desktopReturnTarget)
+                {
+                    _this->layout.iIndex = (int)i;
+                    break;
+                }
+            }
+        }
+
+        _this->cwIndex = -1;
+'@
+Replace-Single 'SimpleWindowSwitcher/sws_WindowSwitcher.c' $old $new
+
+# Simple Window Switcher Show Desktop selection patch 22
+$old = @'
+    else if (_this && uMsg == _this->msgShellHook && lParam)
+    {
+        if (wParam == HSHELL_WINDOWCREATED ||
+'@
+$new = @'
+    else if (_this && uMsg == _this->msgShellHook && lParam)
+    {
+        // Track foreground applications before Win+D hides them. Desktop,
+        // switcher, and stale shell messages must not replace this HWND.
+        if ((wParam == HSHELL_WINDOWACTIVATED ||
+             wParam == HSHELL_RUDEAPPACTIVATED) &&
+            !IsWindowVisible(_this->hWnd))
+        {
+            HWND foreground = GetForegroundWindow();
+            HWND eventWindow = (HWND)lParam;
+            HWND actualApp = _sws_WindowSwitcher_GetRealForegroundCandidate(foreground);
+            if (actualApp &&
+                (foreground == eventWindow ||
+                 GetAncestor(foreground, GA_ROOTOWNER) ==
+                 GetAncestor(eventWindow, GA_ROOTOWNER)))
+                _this->hLastRealForeground = actualApp;
+        }
+
+        if (wParam == HSHELL_WINDOWCREATED ||
+'@
+Replace-Single 'SimpleWindowSwitcher/sws_WindowSwitcher.c' $old $new
+
 foreach ($name in $normalized.Keys) {
     $content = [string]$normalized[$name]
     if ($originals[$name]) { $content = $content.Replace("`n", "`r`n") }

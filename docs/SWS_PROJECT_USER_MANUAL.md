@@ -1,6 +1,6 @@
 # User manual — Project-added Simple Window Switcher features
 
-**Project version:** v1.0.0  
+**Project version:** v1.0.1  
 **Upstream base:** ExplorerPatcher `26100.9711.71.1`
 
 This manual describes **only features or behavioral fixes added by our ExplorerPatcher project**. For ExplorerPatcher installation, taskbar, Start menu, or other stock settings, consult the upstream documentation.
@@ -36,7 +36,13 @@ Releasing Alt commits the highlighted or currently hovered thumbnail through SWS
 
 While holding a file over the switcher you may see a **red no-drop cursor**. SWS is not an application file-drop target, so this symbol is expected in some circumstances. It does **not** indicate that thumbnail selection is disabled. Continue hovering to select a thumbnail, release Alt to activate its application, and only then drop the file.
 
-## 7. Behavior outside file dragging
+## 7. Return to the last focused application after Win+D
+
+When you press **Win+D** to show the desktop, the project remembers the last real foreground application. Opening **Alt+Tab** from the desktop initially highlights that same application rather than alternating between it and the previously used one. Release **Alt** to return to it.
+
+This override applies only when opening SWS from the Show Desktop state. Ordinary Alt+Tab between visible applications retains its existing switching behavior. You can still explicitly select a different thumbnail using the keyboard, wheel, or (while dragging a file) the mouse.
+
+## 8. Behavior outside file dragging
 
 Ordinary Alt+Tab behavior continues to use standard SWS navigation. This project's drag-hover behavior is enabled only when the left mouse button is already held as the switcher opens. It does not attempt to forward files through the switcher or fake an application's drag/drop handling.
 

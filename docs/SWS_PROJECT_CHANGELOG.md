@@ -2,6 +2,14 @@
 
 This changelog covers **only modifications made by this project**, not the general ExplorerPatcher release history. Versions before v1.0.0 are retrospective development milestones rather than previously tagged releases.
 
+## v1.0.1 — 2026-12-08
+
+- Fixed the alternating A/B selection after repeatedly using Alt+Tab followed by Win+D.
+- Cache the last real foreground application independently of the switcher's MRU thumbnail ordering, including immediately committed Alt+Tab selections.
+- Detect the desktop/Progman/WorkerW foreground directly rather than relying on SWS's unmaintained `g_bIsDesktopRaised` flag; use the cached application only for Alt+Tab opened from Show Desktop.
+- Preserve normal Alt+Tab navigation, Win+D window restoration, highlighted drag-to-select behavior, wheel and arrow-key recovery, and v1.0.0's maximize-state fix.
+- Retain automatic versioned ZIP creation with binaries, project changelog, user manual, and build instructions.
+
 ## v1.0.0 — 2026-12-02
 
 - Fixed an intermittent window-size regression when releasing Alt over a maximized or previously minimized application.
