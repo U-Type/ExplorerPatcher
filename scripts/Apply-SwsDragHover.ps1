@@ -558,7 +558,7 @@ Replace-Single 'SimpleWindowSwitcher/sws_WindowSwitcher.h' $old $new
 
 # Simple Window Switcher Show Desktop selection patch 18
 $old = @'
-void _sws_WindowSwitcher_SwitchToSelectedItemAndDismiss(sws_WindowSwitcher* _this)
+static void WINAPI _sws_WindowSwitcher_Calculate(
 '@
 $new = @'
 // Resolve only real Alt+Tab application windows; never cache Progman,
@@ -597,7 +597,7 @@ static BOOL _sws_WindowSwitcher_IsDesktopForeground(HWND foreground, HWND previo
            IsWindow(previousApp) && IsIconic(previousApp);
 }
 
-void _sws_WindowSwitcher_SwitchToSelectedItemAndDismiss(sws_WindowSwitcher* _this)
+static void WINAPI _sws_WindowSwitcher_Calculate(
 '@
 Replace-Single 'SimpleWindowSwitcher/sws_WindowSwitcher.c' $old $new
 
