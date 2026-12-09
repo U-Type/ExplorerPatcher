@@ -2,6 +2,15 @@
 
 This changelog covers **only modifications made by this project**, not the general ExplorerPatcher release history. Versions before v1.0.0 are retrospective development milestones rather than previously tagged releases.
 
+## v1.0.2 — 2026-12-09
+
+- Corrected Show Desktop return selection for custom Win+D that minimizes windows only on the monitor under the cursor.
+- Track real foreground focus and actual minimization events separately for each monitor, so windows remaining active on other displays cannot override the local return target.
+- When a monitor has no visible application windows, prefer its last-focused window among the windows just minimized; otherwise use the last recorded minimized window.
+- Promote that return target to the **first thumbnail position**, rather than just highlighting it farther down an unchanged thumbnail list.
+- Preserve ordinary Alt+Tab, the 2-pixel hover threshold, highlight-only file dragging, mouse-wheel/keyboard recovery, and maximized-window behavior from v1.0.1.
+- Continue automatically generating the versioned build ZIP, changelog, and project-only user manual.
+
 ## v1.0.1 — 2026-12-08
 
 - Fixed the alternating A/B selection after repeatedly using Alt+Tab followed by Win+D.

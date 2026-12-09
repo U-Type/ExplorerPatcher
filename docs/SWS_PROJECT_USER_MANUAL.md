@@ -1,6 +1,6 @@
 # User manual — Project-added Simple Window Switcher features
 
-**Project version:** v1.0.1  
+**Project version:** v1.0.2  
 **Upstream base:** ExplorerPatcher `26100.9711.71.1`
 
 This manual describes **only features or behavioral fixes added by our ExplorerPatcher project**. For ExplorerPatcher installation, taskbar, Start menu, or other stock settings, consult the upstream documentation.
@@ -38,9 +38,13 @@ While holding a file over the switcher you may see a **red no-drop cursor**. SWS
 
 ## 7. Return to the last focused application after Win+D
 
-When you press **Win+D** to show the desktop, the project remembers the last real foreground application. Opening **Alt+Tab** from the desktop initially highlights that same application rather than alternating between it and the previously used one. Release **Alt** to return to it.
+When you press **Win+D** to show the desktop, the project remembers recently focused applications and minimization activity **separately on each monitor**. This supports modified Win+D shortcuts that minimize only windows on the monitor beneath the cursor.
 
-This override applies only when opening SWS from the Show Desktop state. Ordinary Alt+Tab between visible applications retains its existing switching behavior. You can still explicitly select a different thumbnail using the keyboard, wheel, or (while dragging a file) the mouse.
+When you then open **Alt+Tab** while the cursor is on that cleared monitor, the project prioritizes the last-focused window actually minimized there (or the last minimized window if necessary), places it in the **first thumbnail position**, and selects it. Applications left open on another monitor do not displace this local return target.
+
+If the cursor is on another monitor with active windows, normal Alt+Tab behavior applies. You can still select a different thumbnail with Tab, arrows, wheel, or mouse hover during a file drag.
+
+This relies on applications generating ordinary Windows minimization events; a desktop modification that hides windows without minimizing them may require different detection.
 
 ## 8. Behavior outside file dragging
 

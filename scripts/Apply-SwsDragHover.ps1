@@ -35,6 +35,7 @@ $new = @'
 #define SWS_WINDOWSWITCHER_TIMER_DRAGHOVER 18
 #define SWS_WINDOWSWITCHER_TIMER_DRAGHOVER_DELAY 25
 #define SWS_WINDOWSWITCHER_DRAG_WHEEL_MSG (WM_APP + 8)
+#define SWS_WINDOWSWITCHER_MONITOR_MINIMIZED_MSG (WM_APP + 44)
 '@
 Replace-Single 'SimpleWindowSwitcher/sws_def.h' $old $new
 # SimpleWindowSwitcher/sws_WindowSwitcher.h: patch 2
@@ -553,6 +554,12 @@ $new = @'
     // Actual last foreground application (never the desktop or switcher).
     // Persist across Show Desktop so Alt+Tab never alternates MRU items.
     HWND hLastRealForeground;
+    // Recent focus and actual minimizations, separately for each display.
+    HMONITOR hDesktopFocusMonitors[16];
+    HWND hLastFocusedByMonitor[16];
+    HWND hLastMinimizedByMonitor[16];
+    HWND hPreferredMinimizedByMonitor[16];
+    DWORD dwLastMinimizeTickByMonitor[16];
 '@
 Replace-Single 'SimpleWindowSwitcher/sws_WindowSwitcher.h' $old $new
 
@@ -597,6 +604,144 @@ static BOOL _sws_WindowSwitcher_IsDesktopForeground(HWND foreground, HWND previo
            IsWindow(previousApp) && IsIconic(previousApp);
 }
 
+// Each screen retains its own most recent application and minimizes.
+// A modified Win+D may minimize one monitor while another stays active.
+#define SWS_DESKTOP_MONITOR_SLOTS 16
+
+static int _sws_WindowSwitcher_MonitorSlot(sws_WindowSwitcher* sws, HMONITOR monitor, BOOL create)
+{
+    if (!sws || !monitor) return -1;
+    for (int i = 0; i < SWS_DESKTOP_MONITOR_SLOTS; ++i)
+        if (sws->hDesktopFocusMonitors[i] == monitor)
+            return i;
+    if (!create) return -1;
+    for (int i = 0; i < SWS_DESKTOP_MONITOR_SLOTS; ++i)
+    {
+        if (!sws->hDesktopFocusMonitors[i] ||
+            (!IsWindow(sws->hLastFocusedByMonitor[i]) &&
+             !IsWindow(sws->hLastMinimizedByMonitor[i])))
+        {
+            sws->hDesktopFocusMonitors[i] = monitor;
+            sws->hLastFocusedByMonitor[i] = NULL;
+            sws->hLastMinimizedByMonitor[i] = NULL;
+            sws->hPreferredMinimizedByMonitor[i] = NULL;
+            sws->dwLastMinimizeTickByMonitor[i] = 0;
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void _sws_WindowSwitcher_RememberRealFocus(sws_WindowSwitcher* sws, HWND hwnd)
+{
+    if (!sws || !IsWindow(hwnd)) return;
+    sws->hLastRealForeground = hwnd;
+    HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL);
+    int slot = _sws_WindowSwitcher_MonitorSlot(sws, monitor, TRUE);
+    if (slot < 0) return;
+    sws->hLastFocusedByMonitor[slot] = hwnd;
+    // A newly activated non-minimized app means this monitor is no longer
+    // on the desktop. Clear stale local minimize batches only on this screen.
+    if (!IsIconic(hwnd))
+    {
+        sws->hLastMinimizedByMonitor[slot] = NULL;
+        sws->hPreferredMinimizedByMonitor[slot] = NULL;
+    }
+}
+
+static void _sws_WindowSwitcher_RememberMinimized(sws_WindowSwitcher* sws, HWND hwnd)
+{
+    if (!sws || !IsWindow(hwnd)) return;
+    HWND app = _sws_WindowSwitcher_GetRealForegroundCandidate(hwnd);
+    if (!app) return;
+    HMONITOR monitor = MonitorFromWindow(app, MONITOR_DEFAULTTONULL);
+    int slot = _sws_WindowSwitcher_MonitorSlot(sws, monitor, TRUE);
+    if (slot < 0) return;
+    DWORD now = GetTickCount();
+    // Group notifications from one Win+D batch. Favor the last actually
+    // focused window on THIS monitor if that window was among the minimized.
+    if ((DWORD)(now - sws->dwLastMinimizeTickByMonitor[slot]) > 900)
+        sws->hPreferredMinimizedByMonitor[slot] = NULL;
+    if (app == sws->hLastFocusedByMonitor[slot])
+        sws->hPreferredMinimizedByMonitor[slot] = app;
+    sws->hLastMinimizedByMonitor[slot] = app;
+    sws->dwLastMinimizeTickByMonitor[slot] = now;
+}
+
+typedef struct _sws_MonitorVisibilityQuery
+{
+    HMONITOR monitor;
+    BOOL hasVisibleApp;
+} sws_MonitorVisibilityQuery;
+
+static BOOL CALLBACK _sws_WindowSwitcher_FindVisibleAppOnMonitor(HWND hwnd, LPARAM data)
+{
+    sws_MonitorVisibilityQuery* query = (sws_MonitorVisibilityQuery*)data;
+    if (!query || !IsWindowVisible(hwnd) || IsIconic(hwnd))
+        return TRUE;
+    if (MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL) != query->monitor)
+        return TRUE;
+    if (sws_WindowHelpers_IsAltTabWindow(hwnd))
+    {
+        query->hasVisibleApp = TRUE;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static HWND _sws_WindowSwitcher_GetLocalDesktopReturn(sws_WindowSwitcher* sws, HMONITOR monitor)
+{
+    int slot = _sws_WindowSwitcher_MonitorSlot(sws, monitor, FALSE);
+    if (slot < 0) return NULL;
+    HWND recent = sws->hLastMinimizedByMonitor[slot];
+    HWND preferred = sws->hPreferredMinimizedByMonitor[slot];
+    HWND lastFocus = sws->hLastFocusedByMonitor[slot];
+
+    // MonitorFromWindow sees a minimized HWND's former screen rectangle.
+    if (!IsWindow(recent) || !IsIconic(recent) ||
+        MonitorFromWindow(recent, MONITOR_DEFAULTTONULL) != monitor)
+        recent = NULL;
+    if (!IsWindow(preferred) || !IsIconic(preferred) ||
+        MonitorFromWindow(preferred, MONITOR_DEFAULTTONULL) != monitor)
+        preferred = NULL;
+    if (!IsWindow(lastFocus) || !IsIconic(lastFocus) ||
+        MonitorFromWindow(lastFocus, MONITOR_DEFAULTTONULL) != monitor)
+        lastFocus = NULL;
+    if (!recent && !lastFocus)
+        return NULL;
+
+    // Desktop is "shown" on this monitor only if no normal application
+    // remains unminimized there. Windows on other monitors do not matter.
+    sws_MonitorVisibilityQuery query = { monitor, FALSE };
+    EnumWindows(_sws_WindowSwitcher_FindVisibleAppOnMonitor, (LPARAM)&query);
+    if (query.hasVisibleApp)
+        return NULL;
+    return preferred ? preferred : (recent ? recent : lastFocus);
+}
+
+// The layout is constructed in reverse pHWNDList order. Promoting the
+// saved return app to the start puts it in the first thumbnail slot too.
+static void _sws_WindowSwitcher_PromoteDesktopReturn(sws_WindowSwitcher* sws, HWND target)
+{
+    if (!sws || !IsWindow(target)) return;
+    sws_window* list = sws->pHWNDList.pList;
+    if (!list) return;
+    HWND root = GetAncestor(target, GA_ROOTOWNER);
+    for (unsigned int i = 0; i < sws->pHWNDList.cbSize; ++i)
+    {
+        if (list[i].hWnd != target && list[i].hWnd != root)
+            continue;
+        if (i)
+        {
+            // pNextWindow grouping is built later during layout creation.
+            sws_window saved = list[i];
+            memmove(list + 1, list, i * sizeof(sws_window));
+            list[0] = saved;
+        }
+        break;
+    }
+}
+
 static void WINAPI _sws_WindowSwitcher_Calculate(
 '@
 Replace-Single 'SimpleWindowSwitcher/sws_WindowSwitcher.c' $old $new
@@ -610,7 +755,7 @@ $new = @'
             HWND hLastActivePopup = sws_WindowHelpers_GetLastActivePopup(pWindowList[_this->layout.iIndex].hWnd);
             // Save the committed app synchronously. A Win+D immediately after
             // this switch must still return to THIS app, not the previous one.
-            _this->hLastRealForeground = pWindowList[_this->layout.iIndex].hWnd;
+            _sws_WindowSwitcher_RememberRealFocus(_this, pWindowList[_this->layout.iIndex].hWnd);
             SwitchToThisWindow(IsWindowVisible(hLastActivePopup) ? hLastActivePopup : pWindowList[_this->layout.iIndex].hWnd, TRUE);
 '@
 Replace-Single 'SimpleWindowSwitcher/sws_WindowSwitcher.c' $old $new
@@ -624,25 +769,35 @@ static void WINAPI _sws_WindowSwitcher_Calculate(sws_WindowSwitcher* _this, HWND
 $new = @'
 static void WINAPI _sws_WindowSwitcher_Calculate(sws_WindowSwitcher* _this, HWND* pOldHWNDs, DWORD cntOldHWNDs, DWORD dwOldIndex)
 {
-    // Snapshot before the overlay becomes foreground. A normal Alt+Tab keeps
-    // the original selection behavior. Alt+Tab FROM Win+D instead selects
-    // the most recently focused real app, bypassing alternating MRU indices.
+    // Local Win+D may leave an app on another screen in the foreground.
+    // Prefer a minimized app from the invoking cursor's screen when THAT
+    // monitor is clear. Retain the original global-desktop fallback.
     BOOL desktopAtOpen = FALSE;
+    HWND desktopReturnTarget = NULL;
     if (!IsWindowVisible(_this->hWnd) &&
         _this->mode == SWS_WINDOWSWITCHER_LAYOUTMODE_FULL)
     {
         HWND foreground = GetForegroundWindow();
-        desktopAtOpen = _sws_WindowSwitcher_IsDesktopForeground(
-            foreground, _this->hLastRealForeground);
+        desktopReturnTarget = _sws_WindowSwitcher_GetLocalDesktopReturn(
+            _this, _this->hMonitor);
+        if (desktopReturnTarget)
+            desktopAtOpen = TRUE;
+        else
+        {
+            desktopAtOpen = _sws_WindowSwitcher_IsDesktopForeground(
+                foreground, _this->hLastRealForeground);
+            if (desktopAtOpen && IsWindow(_this->hLastRealForeground))
+                desktopReturnTarget = _this->hLastRealForeground;
+        }
         if (!desktopAtOpen)
         {
             HWND actualApp = _sws_WindowSwitcher_GetRealForegroundCandidate(foreground);
             if (actualApp)
-                _this->hLastRealForeground = actualApp;
+                _sws_WindowSwitcher_RememberRealFocus(_this, actualApp);
         }
     }
-    HWND desktopReturnTarget = desktopAtOpen && IsWindow(_this->hLastRealForeground)
-        ? _this->hLastRealForeground : NULL;
+    if (desktopReturnTarget)
+        _sws_WindowSwitcher_PromoteDesktopReturn(_this, desktopReturnTarget);
 
     HWND hWndInitial =
 '@
@@ -711,10 +866,47 @@ $new = @'
                 (foreground == eventWindow ||
                  GetAncestor(foreground, GA_ROOTOWNER) ==
                  GetAncestor(eventWindow, GA_ROOTOWNER)))
-                _this->hLastRealForeground = actualApp;
+                _sws_WindowSwitcher_RememberRealFocus(_this, actualApp);
         }
 
         if (wParam == HSHELL_WINDOWCREATED ||
+'@
+Replace-Single 'SimpleWindowSwitcher/sws_WindowSwitcher.c' $old $new
+
+# Monitor-specific Show Desktop patch 1
+$old = @'
+    else if ((event == EVENT_SYSTEM_FOREGROUND) && hwnd && (idObject == OBJID_WINDOW) && _sws_IsTopLevelWindow(hwnd))
+    {
+        PostMessageW(FindWindowW(_T(SWS_WINDOWSWITCHER_CLASSNAME), NULL), RegisterWindowMessageW(L"SHELLHOOK"), HSHELL_RUDEAPPACTIVATED, hwnd);
+    }
+}
+'@
+$new = @'
+    else if ((event == EVENT_SYSTEM_FOREGROUND) && hwnd && (idObject == OBJID_WINDOW) && _sws_IsTopLevelWindow(hwnd))
+    {
+        PostMessageW(FindWindowW(_T(SWS_WINDOWSWITCHER_CLASSNAME), NULL), RegisterWindowMessageW(L"SHELLHOOK"), HSHELL_RUDEAPPACTIVATED, hwnd);
+    }
+    else if (event == EVENT_SYSTEM_MINIMIZESTART && hwnd &&
+             idObject == OBJID_WINDOW && idChild == CHILDID_SELF)
+    {
+        PostMessageW(FindWindowW(_T(SWS_WINDOWSWITCHER_CLASSNAME), NULL),
+                     SWS_WINDOWSWITCHER_MONITOR_MINIMIZED_MSG, (WPARAM)hwnd, 0);
+    }
+}
+'@
+Replace-Single 'SimpleWindowSwitcher/sws_WindowSwitcher.c' $old $new
+
+# Monitor-specific Show Desktop patch 2
+$old = @'
+    else if (_this && uMsg == _this->msgShellHook && lParam)
+'@
+$new = @'
+    else if (_this && uMsg == SWS_WINDOWSWITCHER_MONITOR_MINIMIZED_MSG)
+    {
+        _sws_WindowSwitcher_RememberMinimized(_this, (HWND)wParam);
+        return 0;
+    }
+    else if (_this && uMsg == _this->msgShellHook && lParam)
 '@
 Replace-Single 'SimpleWindowSwitcher/sws_WindowSwitcher.c' $old $new
 

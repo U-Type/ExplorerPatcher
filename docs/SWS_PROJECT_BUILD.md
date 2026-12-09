@@ -1,7 +1,7 @@
 # Build instructions — our SWS ExplorerPatcher fork
 
 **Upstream baseline:** `26100.9711.71.1`  
-**SWS project version:** `v1.0.1`
+**SWS project version:** `v1.0.2`
 
 ## Recommended reproducible Windows build
 
@@ -14,7 +14,7 @@ In GitHub: open **Actions → Build → Run workflow**, choose the project branc
 Windows prerequisites include Visual Studio C++/MSBuild, Windows SDK, NuGet, Git with submodules, PowerShell 7, and tools used by the upstream dependency scripts. The CI workflow is the authoritative build recipe because it also manages binary dependencies and patch ordering.
 
 ```powershell
-git clone --recurse-submodules --branch experiment/sws-show-desktop-last-focused-v1.0.1 https://github.com/U-Type/ExplorerPatcher.git
+git clone --recurse-submodules --branch experiment/sws-monitor-aware-desktop-v1.0.2 https://github.com/U-Type/ExplorerPatcher.git
 cd ExplorerPatcher
 git submodule update --init --recursive
 # Apply the pinned SWS Windows SDK compatibility patch (see workflow).
