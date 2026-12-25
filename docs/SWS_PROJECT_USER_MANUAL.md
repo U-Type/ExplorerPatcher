@@ -1,7 +1,7 @@
 # User manual — Project-added Simple Window Switcher features
 
-**Project version:** v1.0.2  
-**Upstream base:** ExplorerPatcher `26100.9711.71.1`
+**Project version:** v1.0.3  
+**Upstream base:** ExplorerPatcher `26100.9711.71.3`
 
 This manual describes **only features or behavioral fixes added by our ExplorerPatcher project**. For ExplorerPatcher installation, taskbar, Start menu, or other stock settings, consult the upstream documentation.
 
@@ -40,7 +40,7 @@ While holding a file over the switcher you may see a **red no-drop cursor**. SWS
 
 When you press **Win+D** to show the desktop, the project remembers recently focused applications and minimization activity **separately on each monitor**. This supports modified Win+D shortcuts that minimize only windows on the monitor beneath the cursor.
 
-When you then open **Alt+Tab** while the cursor is on that cleared monitor, the project prioritizes the last-focused window actually minimized there (or the last minimized window if necessary), places it in the **first thumbnail position**, and selects it. Applications left open on another monitor do not displace this local return target.
+When you open **Alt+Tab** on the cleared monitor, the switcher tries to put the last-focused window minimized there first. It falls back to the last window it saw minimize. With monitor-specific Win+D shortcuts, the first thumbnail can still be inconsistent when windows remain open on another display.
 
 If the cursor is on another monitor with active windows, normal Alt+Tab behavior applies. You can still select a different thumbnail with Tab, arrows, wheel, or mouse hover during a file drag.
 

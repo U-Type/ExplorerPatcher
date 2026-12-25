@@ -63,18 +63,6 @@ jobs:
         run: |
           echo "sha_short=${GITHUB_SHA::7}" >> $GITHUB_OUTPUT
           echo "branch_safe=${GITHUB_REF_NAME//\//-}" >> $GITHUB_OUTPUT
-          echo "sws_version=$(tr -d '\\r\\n' < SWS_PROJECT_VERSION.txt)" >> $GITHUB_OUTPUT
-
-      - name: Enable SimpleWindowSwitcher support for newer Windows SDKs
-        shell: cmd
-        run: |
-          cd libs/sws
-          C:\msys64\usr\bin\wget.exe https://github.com/valinet/sws/commit/972acb76d1e6429133c92ed7cdefd29b9a2c6179.patch
-          C:\msys64\usr\bin\dos2unix.exe 972acb76d1e6429133c92ed7cdefd29b9a2c6179.patch
-          C:\msys64\usr\bin\dos2unix.exe SimpleWindowSwitcher/sws_def.h
-          C:\msys64\usr\bin\patch.exe -N SimpleWindowSwitcher/sws_def.h 972acb76d1e6429133c92ed7cdefd29b9a2c6179.patch
-          C:\msys64\usr\bin\unix2dos.exe SimpleWindowSwitcher/sws_def.h
-          exit /b 0
 
       - name: Apply experimental SWS Progman Alt+Tab fix
         shell: pwsh
@@ -109,9 +97,8 @@ jobs:
         with:
           repository: ExplorerPatcher/ep_taskbar_releases
           fileName: ep_taskbar.*.dll
-          # Required by upstream's new GetVersion() == 3 taskbar interface.
-          # Exact release pinned to prevent incompatibilities on future rebuilds.
-          tag: v1.0.4.0
+          # Pin the taskbar release used for the 71.2 and 71.3 fixes.
+          tag: v1.0.5.0
           out-file-path: build/Release
 
       # build/Release/ep_taskbar.*.amd64.dll -> build/Release/x64/ep_taskbar.*.dll
@@ -177,7 +164,7 @@ jobs:
         if: github.event_name != 'pull_request' && env.BUILD_CONFIGURATION == 'Release'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: SWS-v${{ steps.vars.outputs.sws_version }}-run${{ github.run_number }}-a${{ github.run_attempt }}-${{ steps.vars.outputs.sha_short }}
+          archive: false
           path: build/Packages/ExplorerPatcher-SWS-v*.zip
           if-no-files-found: error
 

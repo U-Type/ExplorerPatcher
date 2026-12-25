@@ -21,11 +21,8 @@ if ($version -notmatch '^\d+\.\d+\.\d+$') {
     throw "SWS_PROJECT_VERSION.txt must contain an x.y.z version. Got '$version'."
 }
 
-$sha = $env:GITHUB_SHA
-if ([string]::IsNullOrWhiteSpace($sha)) {
-    $sha = (& git -C $root rev-parse HEAD).Trim()
-    if ($LASTEXITCODE -ne 0) { throw 'Unable to determine source commit.' }
-}
+$sha = (& git -C $root rev-parse HEAD).Trim()
+if ($LASTEXITCODE -ne 0) { throw 'Unable to determine source commit.' }
 $shortSha = $sha.Substring(0, [Math]::Min(7, $sha.Length))
 $run = if ($env:GITHUB_RUN_NUMBER) { $env:GITHUB_RUN_NUMBER } else { 'local' }
 $attempt = if ($env:GITHUB_RUN_ATTEMPT) { $env:GITHUB_RUN_ATTEMPT } else { '1' }
@@ -74,8 +71,8 @@ try {
         "BuildAttempt: $attempt",
         "Commit: $sha",
         "BuildUTC: $when",
-        "BaseExplorerPatcher: 26100.9711.71.1",
-        "TaskbarBinaryRelease: v1.0.4.0",
+        "BaseExplorerPatcher: 26100.9711.71.3",
+        "TaskbarBinaryRelease: v1.0.5.0",
         "Source: https://github.com/U-Type/ExplorerPatcher/commit/$sha",
         "Workflow: https://github.com/U-Type/ExplorerPatcher/actions/workflows/build.yml"
     ) -join "`n"
@@ -98,9 +95,9 @@ try {
         Copy-Item -LiteralPath (Join-Path $root $source) -Destination $destination -Force
     }
 
-    Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zipPath -CompressionLevel Optimal -Force
-
     Add-Type -AssemblyName System.IO.Compression
+    if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($stage, $zipPath)
     $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
     try {
         $entries = @($archive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
@@ -110,11 +107,25 @@ try {
             'USER_MANUAL.md',
             'BUILD_INSTRUCTIONS.md',
             'BUILD_INFO.txt',
+            'PROJECT_SOURCE/.github/workflows/build.yml',
+            'PROJECT_SOURCE/patches/sws_progman_validation.patch',
+            'PROJECT_SOURCE/scripts/Apply-SwsProgmanFix.ps1',
             'PROJECT_SOURCE/scripts/Apply-SwsDragHover.ps1'
         )) {
             if ($required -notin $entries) {
                 throw "Invalid versioned ZIP: required entry missing: $required"
             }
+        }
+        foreach ($arch in @('x64', 'ARM64')) {
+            $installer = "Binaries/$arch/ep_setup.exe"
+            $entry = $archive.GetEntry($installer)
+            if (!$entry -or $entry.Length -eq 0) { throw "Missing or empty $installer" }
+            $stream = $entry.Open()
+            try { $packed = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash }
+            finally { $stream.Dispose() }
+            $original = (Get-FileHash -LiteralPath (Join-Path $releaseDir "$arch/ep_setup.exe") -Algorithm SHA256).Hash
+            if ($original -ne $packed) { throw "Checksum mismatch for $installer" }
+            Write-Host "$installer SHA256 $packed"
         }
         if ($archive.Entries.Count -lt 12) { throw 'Versioned ZIP contains too few files.' }
     }
@@ -123,6 +134,7 @@ try {
     }
 
     $bytes = (Get-Item -LiteralPath $zipPath).Length
+    Write-Host "ZIP SHA256 $((Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash)"
     Write-Host "Created SWS project ZIP: $zipPath ($bytes bytes)"
 }
 finally {

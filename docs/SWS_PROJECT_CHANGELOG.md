@@ -2,6 +2,13 @@
 
 This changelog covers **only modifications made by this project**, not the general ExplorerPatcher release history. Versions before v1.0.0 are retrospective development milestones rather than previously tagged releases.
 
+## v1.0.3 — 2026-12-25
+
+- Integrated ExplorerPatcher 26100.9711.71.3 and its release notes from upstream commit `7f9e2b6`. This includes the 71.2 shell fixes and the 71.3 registry handle fixes.
+- Updated the taskbar DLLs to v1.0.5.0. The new SWS revision `e18b076` already includes the Windows SDK compatibility guard.
+- Kept the v1.0.2 Progman and drag-hover patches unchanged. First-thumbnail selection after a monitor-specific Win+D can still vary.
+- Verify packaged installers against the build output and upload the project ZIP directly.
+
 ## v1.0.2 — 2026-12-09
 
 - Corrected Show Desktop return selection for custom Win+D that minimizes windows only on the monitor under the cursor.
